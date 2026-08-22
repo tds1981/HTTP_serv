@@ -1,12 +1,17 @@
+#include <iomanip>
 #include <stdio.h> 		/* Стандартный ввод-вывод */
 #include <stdlib.h> 	/* Общие функции стандартной библиотеки */
 #include <string.h> 	/* Для работы со строками */
 #include <iostream>
 #include <sstream>
-#include <thread>
 #include <algorithm>
 #include <fstream>
 #include <vector>
+#include <fcntl.h>
+#include <chrono>
+#include <thread>
+#include <mutex>
+#include <pqxx/pqxx>
 
 #ifdef _WIN32
 #include <winsock2.h> 	/* Windows Socket API */
@@ -24,59 +29,49 @@
 using namespace std;
 
 #pragma pack(push,1)
-typedef struct ThttpQuery{
+struct httpQuery{
 	string typeQ;
 	string name;
 	string accept; 
-} httpQuery;
+    string nameFile;
+};
+
 
 class HTTP
 {
 public:
-	HTTP(string IP, uint16_t Port = 8000, string Dir_files = "site\0")
+	HTTP(string Ip, uint16_t Port = 8000, string Dir_files = "site\0")
 	{
-		dir_files = Dir_files;
-		//uint16_t port = (uint16_t)atoi(argv[2]);
-		servAdr = inet_addr(IP.c_str());
-		port = htons(Port); // Порт (с учетом сетевого порядка байтов)
-		printf("HTTP server using IP = %s ( %x ) and Port = %i ( %x ) \n", IP.c_str(), servAdr, Port, port);
-			
-		listen_sock = socket(AF_INET, SOCK_STREAM, 0);
-		if (listen_sock < 0) 
-		{
-						perror("Failed to create socket");
-						return ;
-		}
-	
-		struct sockaddr_in serverAddr;
-		memset(&serverAddr, 0, sizeof(serverAddr));
-		serverAddr.sin_family = AF_INET; // IPv4
-		serverAddr.sin_port = port;
-		//serverAddr.sin_addr = (in_addr) servAdr;
+        dir_files = Dir_files; 
+        if (inet_pton(AF_INET, Ip.c_str(), &IP) <= 0) { perror("Invalid address/Address not supported"); exit(EXIT_FAILURE); }	
+        port = htons(Port); // Порт (с учетом сетевого порядка байтов)
+        //IP = inet_addr(Ip.c_str());
+        printf("HTTP server using IP = %s and Port = %i  \n", inet_ntoa(IP), Port);
 
-		// Преобразование IP-адреса из текстового в бинарный формат
-		if (inet_pton(AF_INET, IP.c_str(), &(serverAddr.sin_addr)) <= 0) {
-			perror("Invalid address/Address not supported");
-			exit(EXIT_FAILURE);
-		}	
-	
-		printf("listen_sock = %i \n IP = %x \n ", listen_sock, (unsigned int) servAdr );
-	
-		if ( bind(listen_sock, (const struct sockaddr *) &serverAddr, sizeof(serverAddr)) == -1 ) { printf("bind error \n"); return;}	
-	
-		if (listen(listen_sock, 10) == -1) { printf("listen error \n"); return;}
+		//in_addr_t servAdr = inet_addr(IP.c_str());		 
 	}
-	
-	int ListenPortHTTP();
 
-private:
-	in_addr_t servAdr;
-	uint16_t port;
-	int listen_sock;
-	string dir_files;
-	
-	string Parsing(const char* pre, const char*  post, char* buf);
+	int ListenPortHTTP();
+    void closeListenPort() { workServer=false; while(work>0) printf("Work thread : %i \n", work); };
+    static mutex mut;
+    int work = 0;
+   
+protected:
+    int createListenSocket();
+    string Parsing(const char* pre, const char*  post, char* buf);
 	httpQuery httpQueryParsing(string buf);
+    vector<char>  GetResponce(httpQuery Query);
+    static int Log(struct sockaddr_in Client_addr, int Sock, string request, string NameFile, int send);
+    virtual vector<char> ReadSocket(int sock) { vector<char> buf(2048);  int n = recv(sock, (void *)buf.data(), buf.size(), 0); buf.resize(n);  return buf; }
+    virtual int WriteSocket(int sock, vector<char> buf){ int n = send(sock, buf.data(), buf.size(), 0);  return n; }
+    static vector<char> ReadFile(string nameFile);
+
+	uint16_t port;
+    struct in_addr IP;
+	string dir_files;
+    bool workServer=false;
+private:
 	string HeadResponce(httpQuery Q, int sizeFile);
-	vector<char> ReadFile(string nameFile);
+    static int ProcessingRequest(HTTP* obj, int cl_sock,  struct sockaddr_in Client_addr);
+    
 };
